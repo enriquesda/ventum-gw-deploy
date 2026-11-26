@@ -3,9 +3,10 @@ set -euo pipefail
 
 mkdir -p /var/www/backend /tmp/run/nginx_body /tmp/run/nginx_proxy /tmp/run/nginx_fastcgi /tmp/run/nginx_uwsgi /tmp/run/nginx_scgi
 
-if [[ ! -f /var/www/backend/artisan ]]; then
+if [[ ! -f /var/www/backend/artisan && -f /opt/bundle.enc ]]; then
     echo "[gw-start] Descifrando bundle de aplicacion en memoria..."
     openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -in /opt/bundle.enc -pass env:BUNDLE_KEY | tar -xz -C /var/www/backend
+    chmod -R a+rX /var/www/backend
     ln -sfn /opt/vendor /var/www/backend/vendor
     cd /var/www/backend
     rm -f bootstrap/cache/*.php
@@ -178,6 +179,20 @@ php artisan migrate --force || echo "[gw-start] WARN: migrate devolvio codigo no
 
 if [[ "${ENABLE_INTERNAL_SCHEDULER:-true}" == "true" ]]; then
     (
+        sleep 10
+        php -r '
+        require "vendor/autoload.php";
+        $app = require_once "bootstrap/app.php";
+        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $cutoff = now()->subHours(8);
+        foreach (array_keys((array) config("licitaciones.placsp.feeds")) as $feed) {
+            $feed = (string) $feed;
+            $state = App\Models\FeedState::find($feed);
+            if (! $state || ! $state->last_success_at || $state->last_success_at->lt($cutoff)) {
+                App\Jobs\IngestFeedJob::dispatch($feed);
+            }
+        }
+        ' || true
         while true; do
             php artisan schedule:work || true
             sleep 5

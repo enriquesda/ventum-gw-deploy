@@ -1,0 +1,42 @@
+name: Render Keep-Alive
+
+on:
+  schedule:
+    # Lunes a viernes: cada 10 minutos de 06:00 a 22:50 UTC (07:00 a 23:50 hora peninsular)
+    - cron: '*/10 6-22 * * 1-5'
+    # Sábados: cada 10 minutos de 08:00 a 13:50 UTC (09:00 a 14:50 hora peninsular)
+    - cron: '*/10 8-13 * * 6'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    name: Ping Render /up
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping Render Backend con reintentos
+        run: |
+          URL="https://licitaciones-api-wpyo.onrender.com/up"
+          echo "Haciendo ping a $URL..."
+          
+          MAX_RETRIES=3
+          for i in $(seq 1 $MAX_RETRIES); do
+            echo "Intento $i de $MAX_RETRIES..."
+            # Timeout de 90s para dar margen suficiente al arranque en frío de Render
+            RESPONSE=$(curl -s -w "\n%{http_code}" --max-time 90 "$URL" || true)
+            HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+            HTTP_BODY=$(echo "$RESPONSE" | sed '$d')
+            
+            echo "Codigo HTTP: $HTTP_CODE | Respuesta: $HTTP_BODY"
+            
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "Render esta activo y respondiendo."
+              exit 0
+            fi
+            
+            echo "Aviso: Codigo $HTTP_CODE. Esperando 10s antes de reintentar..."
+            sleep 10
+          done
+          
+          echo "Aviso: Render no devolvio 200 tras $MAX_RETRIES intentos."
+          exit 0
