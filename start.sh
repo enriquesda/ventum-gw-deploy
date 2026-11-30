@@ -184,11 +184,20 @@ if [[ "${ENABLE_INTERNAL_SCHEDULER:-true}" == "true" ]]; then
         require "vendor/autoload.php";
         $app = require_once "bootstrap/app.php";
         $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-        $cutoff = now()->subHours(8);
+        $nowMadrid = now("Europe/Madrid");
+        $todayStart = $nowMadrid->copy()->startOfDay()->utc();
+        $cutoff24h = now()->subHours(24);
         foreach (array_keys((array) config("licitaciones.placsp.feeds")) as $feed) {
             $feed = (string) $feed;
+            $lastRun = App\Models\ImportRun::where("feed", $feed)->orderByDesc("id")->first();
+            if ($lastRun && $lastRun->status === "running") {
+                continue;
+            }
             $state = App\Models\FeedState::find($feed);
-            if (! $state || ! $state->last_success_at || $state->last_success_at->lt($cutoff)) {
+            $failedLast = $lastRun && $lastRun->status === "failed";
+            $stale24h = ! $state || ! $state->last_success_at || $state->last_success_at->lt($cutoff24h);
+            $missedToday = $nowMadrid->format("H:i") >= "07:45" && (! $state || ! $state->last_success_at || $state->last_success_at->lt($todayStart));
+            if ($failedLast || $stale24h || $missedToday) {
                 App\Jobs\IngestFeedJob::dispatch($feed);
             }
         }
